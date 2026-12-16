@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.30.1 — 2026-12-16
+
+### 🐛 Fixes
+
+- Opening a review whose last snapshot is many commits behind no longer hangs on "Computing delta…". Landed commits are scanned only when some comment still needs handing off to them, and only for that comment's files.
+
+**Installation:** platform certificates/notarization are not included. If macOS blocks the downloaded app, use **System Settings → Privacy & Security → Open Anyway** after the first launch attempt. Windows may show SmartScreen; use **More info → Run anyway** if you trust this release. In-app updater packages are separately signed and verified.
+
 ## 0.30.0 — 2026-11-25
 
 ### 🚀 New Features
