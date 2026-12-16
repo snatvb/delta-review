@@ -4,7 +4,7 @@ use crate::git::diff::DiffSummary;
 use crate::git::model::Target;
 use crate::review::model::{review_id, AnchorSpan, Review, Side};
 use crate::vcs::{Repo, VcsError, VcsKind};
-use git2::{Oid, Repository, Sort};
+use git2::{DiffOptions, Oid, Repository, Sort};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
@@ -161,6 +161,10 @@ fn hand_off_to_new_commits(repo: &Repository, review: &mut Review) -> Option<Oid
     if prev_oid == head_oid {
         return Some(head_oid); // nothing landed
     }
+    let handoff_files = untagged_comment_files(review);
+    if handoff_files.is_empty() {
+        return Some(head_oid);
+    }
     if !repo
         .graph_descendant_of(head_oid, prev_oid)
         .unwrap_or(false)
@@ -181,7 +185,14 @@ fn hand_off_to_new_commits(repo: &Repository, review: &mut Review) -> Option<Oid
                 };
                 let parent_tree = commit.parent(0).ok().and_then(|p| p.tree().ok());
                 let Ok(tree) = commit.tree() else { continue };
-                if let Ok(diff) = repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), None) {
+                let mut opts = DiffOptions::new();
+                opts.disable_pathspec_match(true);
+                for file in &handoff_files {
+                    opts.pathspec(file);
+                }
+                if let Ok(diff) =
+                    repo.diff_tree_to_tree(parent_tree.as_ref(), Some(&tree), Some(&mut opts))
+                {
                     for delta in diff.deltas() {
                         for path in [delta.old_file().path(), delta.new_file().path()]
                             .into_iter()
@@ -206,6 +217,16 @@ fn hand_off_to_new_commits(repo: &Repository, review: &mut Review) -> Option<Oid
         }
     }
     Some(head_oid)
+}
+
+fn untagged_comment_files(review: &Review) -> HashSet<String> {
+    review
+        .comments
+        .iter()
+        .filter(|c| c.commit.is_none())
+        .filter_map(|c| c.anchor.as_ref())
+        .map(|a| a.file.clone())
+        .collect()
 }
 
 /// A commit-tagged comment's commit must still be reachable from HEAD (an
@@ -480,6 +501,20 @@ mod tests {
             second.review.snapshot.head_commit.as_deref(),
             Some(oid.to_string().as_str())
         );
+    }
+
+    #[test]
+    fn hand_off_reaches_a_comment_on_a_nested_file() {
+        let (dir, repo) = repo_with_commit();
+        let mut r = empty_review(dir.path().to_str().unwrap());
+        r.comments.push(line_comment("src/lib.rs", 1, "fn a()"));
+        let first = reconcile(&DiffCache::default(), r).unwrap();
+
+        write(dir.path(), "src/lib.rs", "fn a()\n");
+        let oid = commit_all(&repo, "add lib.rs");
+
+        let second = reconcile(&DiffCache::default(), first.review).unwrap();
+        assert_eq!(second.review.comments[0].commit, Some(oid.to_string()));
     }
 
     #[test]
